@@ -837,7 +837,7 @@
   function planChip(it, auj, wbloc){
     var q=planQ(it.id); if(!q) return "";
     var cls="pc"+(it.fait?" pc-done":"")+(it.deplace&&!it.fait?" pc-moved":"")+(it.epingle&&!it.fait?" pc-pin":"");
-    var h='<div class="pcw" data-b="'+it.bloc+'"><div class="'+cls+'">';
+    var h='<div class="pcw" data-b="'+it.bloc+'"><div class="'+cls+'"'+(it.fait?'':' data-drag="'+it.id+'"')+'>';
     h+='<button class="pc-box" data-plan-toggle="'+it.id+'" aria-label="'+(it.fait?"Marquer non fait":"Marquer fait")+'" aria-pressed="'+(it.fait?"true":"false")+'">';
     h+='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.2 3.2L15 6.8"/></svg></button>';
     h+='<button class="pc-body" data-goq="'+it.id+'">';
@@ -861,28 +861,121 @@
       h+='<option value="'+o.date+'"'+(o.courant?' selected':'')+'>'+dateCourte(o.date)+(o.charge?' · '+plur(o.charge,'autre'):'')+'</option>';
     });
     h+='</select>';
-    h+='<p class="pc-panel-n">Pas avant la question d\'avant, jamais plus de 3 par jour, jamais le dimanche. Ce qui suit se décale si besoin.</p>';
+    h+='<p class="pc-panel-n">N\'importe quel jour jusqu\'au dépôt, sauf le dimanche. Les autres questions ne bougent pas.</p>';
     h+='<div class="pc-panel-b">';
     if(S.planDates && S.planDates[it.id]) h+='<button class="pl-inline" data-plan-reset="'+it.id+'">Revenir à la date du plan</button>';
     h+='<button class="pl-inline" data-plan-edit="'+it.id+'">Fermer</button></div></div>';
     return h;
   }
+  /* jour qui peut recevoir une question glissée : d'aujourd'hui au dépôt, hors dimanche */
+  function planDeposable(j, auj){ return j.date>=auj && j.date<=PLAN.DEPOT && j.type!=="repos"; }
+
+  /* Glisser-déposer d'une question vers un autre jour. Souris : le glissé part
+     après quelques pixels. Tactile : appui long, pour ne pas gêner le défilement. */
+  var DND=null, dndClicBloque=0;
+  function dndCible(x,y){
+    var el=document.elementFromPoint(x,y);
+    return el ? el.closest("[data-drop]") : null;
+  }
+  function dndDemarrer(){
+    var src=DND.src, r=src.getBoundingClientRect();
+    var g=src.cloneNode(true);
+    g.classList.add("dnd-ghost"); g.removeAttribute("data-drag");
+    g.style.width=r.width+"px";
+    g.style.setProperty("--bc", getComputedStyle(src).getPropertyValue("--bc"));
+    DND.dx=DND.x0-r.left; DND.dy=DND.y0-r.top;
+    appEl.appendChild(g);
+    DND.ghost=g; DND.actif=true;
+    src.classList.add("dnd-src");
+    document.body.classList.add("dnd-actif");
+    if(navigator.vibrate && DND.tactile) try{ navigator.vibrate(12); }catch(e){}
+    dndPlacer(DND.x, DND.y);
+    DND.raf=requestAnimationFrame(dndDefiler);
+  }
+  function dndPlacer(x,y){
+    DND.x=x; DND.y=y;
+    if(!DND.actif) return;
+    DND.ghost.style.transform="translate("+(x-DND.dx)+"px,"+(y-DND.dy)+"px) rotate(-2deg)";
+    var c=dndCible(x,y);
+    if(c!==DND.cible){
+      if(DND.cible) DND.cible.classList.remove("drop-on");
+      DND.cible=c;
+      if(c) c.classList.add("drop-on");
+    }
+  }
+  /* défilement automatique près des bords : la page, et la rangée de jours sur téléphone */
+  function dndDefiler(){
+    if(!DND || !DND.actif) return;
+    var m=56, v=0;
+    if(DND.y<m) v=-Math.ceil((m-DND.y)/4); else if(DND.y>innerHeight-m) v=Math.ceil((DND.y-(innerHeight-m))/4);
+    if(v) window.scrollBy(0,v);
+    var el=document.elementFromPoint(DND.x,DND.y), cal=el && el.closest(".pw-cal");
+    if(cal){
+      var r=cal.getBoundingClientRect();
+      if(DND.x<r.left+40) cal.scrollLeft-=10; else if(DND.x>r.right-40) cal.scrollLeft+=10;
+    }
+    if(v||cal) dndPlacer(DND.x,DND.y);
+    DND.raf=requestAnimationFrame(dndDefiler);
+  }
+  function dndFin(annule){
+    if(!DND) return;
+    clearTimeout(DND.timer);
+    cancelAnimationFrame(DND.raf);
+    var d=DND; DND=null;
+    if(!d.actif) return;
+    dndClicBloque=Date.now();
+    if(d.ghost && d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+    d.src.classList.remove("dnd-src");
+    if(d.cible) d.cible.classList.remove("drop-on");
+    document.body.classList.remove("dnd-actif");
+    if(annule || !d.cible) return;
+    var date=d.cible.getAttribute("data-drop");
+    var it=planCalc().items.filter(function(x){ return x.id===d.id; })[0];
+    if(it && it.date===date) return;
+    planSetDate(d.id, date);
+  }
+  function dndDebut(e, x, y, tactile){
+    if(ROUTE.view!=="plan" || DND) return;
+    var src=e.target.closest && e.target.closest("[data-drag]");
+    if(!src || e.target.closest(".pc-box,.pc-edit,.pc-panel")) return;
+    DND={ id:src.getAttribute("data-drag"), src:src, x0:x, y0:y, x:x, y:y, tactile:tactile, actif:false };
+    if(tactile) DND.timer=setTimeout(function(){ if(DND && !DND.actif) dndDemarrer(); },380);
+  }
+  function dndBouger(x,y){
+    if(!DND) return false;
+    if(!DND.actif){
+      var dist=Math.abs(x-DND.x0)+Math.abs(y-DND.y0);
+      if(DND.tactile){ if(dist>10) dndFin(true); return false; }
+      DND.x=x; DND.y=y;
+      if(dist>6) dndDemarrer();
+      return DND && DND.actif;
+    }
+    dndPlacer(x,y);
+    return true;
+  }
+  document.addEventListener("mousedown",function(e){ if(e.button===0) dndDebut(e,e.clientX,e.clientY,false); });
+  document.addEventListener("mousemove",function(e){ if(dndBouger(e.clientX,e.clientY)) e.preventDefault(); });
+  document.addEventListener("mouseup",function(){ dndFin(false); });
+  document.addEventListener("touchstart",function(e){ if(e.touches.length===1) dndDebut(e,e.touches[0].clientX,e.touches[0].clientY,true); else dndFin(true); },{passive:true});
+  document.addEventListener("touchmove",function(e){ if(e.touches.length && dndBouger(e.touches[0].clientX,e.touches[0].clientY)) e.preventDefault(); },{passive:false});
+  document.addEventListener("touchend",function(){ dndFin(false); });
+  document.addEventListener("touchcancel",function(){ dndFin(true); });
+  document.addEventListener("keydown",function(e){ if(e.key==="Escape") dndFin(true); });
+  /* le clic qui suit un dépôt ne doit ni cocher ni ouvrir la question */
+  document.addEventListener("click",function(e){ if(Date.now()-dndClicBloque<400){ e.preventDefault(); e.stopPropagation(); } },true);
+  document.addEventListener("contextmenu",function(e){ if(DND && DND.tactile) e.preventDefault(); });
+
   function planSetDate(id, date){
     var r=planCalc(), k=-1;
     r.items.forEach(function(x,i){ if(x.id===id) k=i; });
     if(k<0) return;
     if(!S.planDates) S.planDates={};
-    /* ordre conservé : les dates choisies pour les questions suivantes qui tombent avant celle-ci sont annulées */
-    for(var i=k+1;i<r.items.length;i++){
-      var d=S.planDates[r.items[i].id];
-      if(d && d<date) delete S.planDates[r.items[i].id];
-    }
     S.planDates[id]=date;
     save();
     planEdit=null;
     var apres=planCalc().items.filter(function(x){return x.id===id;})[0];
     render();
-    if(apres && apres.date!==date) planToast("Ce jour est plein : placée au "+(apres.date?dateCourte(apres.date):"— plus de place avant le dépôt"));
+    if(apres && apres.date!==date) planToast("Placée au "+(apres.date?dateCourte(apres.date):"— plus de place avant le dépôt"));
     else planToast((planQ(id)||{}).n+" déplacée au "+dateCourte(date));
   }
 
@@ -979,7 +1072,7 @@
       var cls="pd"+(isT?" pd-today":"")+(date<auj?" pd-past":"")+(j.type==="off"||j.type==="repos"?" pd-off":"");
       var dd=PLAN.parse(date);
       var tout=j.items.length>0 && j.items.every(function(i){return i.fait;});
-      h+='<div class="'+cls+(tout?' pd-ok':'')+'"'+(isT?' data-auj="1"':'')+'><div class="pd-h"><span class="pd-dow">'+JOURS_C[dd.getDay()]+'</span><span class="pd-num">'+dd.getDate()+'</span>';
+      h+='<div class="'+cls+(tout?' pd-ok':'')+'"'+(isT?' data-auj="1"':'')+(planDeposable(j,auj)?' data-drop="'+date+'"':'')+'><div class="pd-h"><span class="pd-dow">'+JOURS_C[dd.getDay()]+'</span><span class="pd-num">'+dd.getDate()+'</span>';
       if(isT) h+='<em>aujourd\'hui</em>';
       else if(tout) h+='<em class="ok">tenu</em>';
       h+='</div><div class="pd-chips">';
@@ -1007,12 +1100,12 @@
         if(!j){ h+='<div class="pm-day pm-void"></div>'; continue; }
         var dd=PLAN.parse(date), isT=date===auj;
         var tout=j.items.length>0 && j.items.every(function(x){return x.fait;});
-        h+='<div class="pm-day'+(isT?' pm-today':'')+(tout?' pm-ok':'')+(j.type==="off"||j.type==="repos"?' pm-off':'')+(date<auj&&!tout?' pm-past':'')+'">';
+        h+='<div class="pm-day'+(isT?' pm-today':'')+(tout?' pm-ok':'')+(j.type==="off"||j.type==="repos"?' pm-off':'')+(date<auj&&!tout?' pm-past':'')+'"'+(planDeposable(j,auj)?' data-drop="'+date+'"':'')+'>';
         h+='<span class="pm-n">'+dd.getDate()+((dd.getDate()===1||date===debut)?'<em>'+MOIS_C[dd.getMonth()]+'</em>':'')+'</span>';
         j.items.forEach(function(it){
           var q=planQ(it.id); if(!q) return;
           var lib=w&&w.bloc!==it.bloc?it.bloc.slice(1)+'·':'';
-          h+='<button class="mp'+(it.fait?' mp-done':'')+(it.deplace&&!it.fait?' mp-moved':'')+'" data-b="'+it.bloc+'" data-plan-toggle="'+it.id+'" title="'+esc(q.bloc.code+' '+q.n+' — '+q.t+(it.deplace&&!it.fait&&it.date?' (prévu '+dateCourte(it.origDate)+')':''))+'">';
+          h+='<button class="mp'+(it.fait?' mp-done':'')+(it.deplace&&!it.fait?' mp-moved':'')+'" data-b="'+it.bloc+'"'+(it.fait?'':' data-drag="'+it.id+'"')+' data-plan-toggle="'+it.id+'" title="'+esc(q.bloc.code+' '+q.n+' — '+q.t+(it.deplace&&!it.fait&&it.date?' (prévu '+dateCourte(it.origDate)+')':''))+'">';
           h+='<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.2 3.2L15 6.8"/></svg>'+lib+esc(q.n)+'</button>';
         });
         if(j.type==='repos') h+='<span class="pm-rest">repos</span>';
@@ -1061,6 +1154,14 @@
     h+='</div></div><div class="pw-list">';
     if(S.planVue==="mois") h+=planMois(r,auj);
     else PLAN.SEMAINES.forEach(function(w){ h+=planSemaine(r,w,auj); });
+    /* ce qui ne tient plus avant le dépôt reste visible, pour lui choisir une date à la main */
+    if(r.horsPlan.length){
+      h+='<section class="pw pw-hors"><header class="pw-head"><span class="pw-n">!</span><span class="pw-main"><span class="pw-t">À placer</span>';
+      h+='<span class="pw-d">'+plur(r.horsPlan.length,'question')+' sans place avant le dépôt · choisis-leur une date avec l\'icône calendrier</span></span></header>';
+      h+='<div class="pw-hors-list">';
+      r.horsPlan.forEach(function(it){ h+=planChip(it, auj, null); });
+      h+='</div></section>';
+    }
     h+='</div>';
 
     h+='<div class="lab">Jalons</div><div class="pl-badges">';
@@ -1068,7 +1169,7 @@
       h+='<span class="pl-badge'+(b.ok?' on':'')+'" title="'+esc(b.hint)+'">'+(b.ok?'<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.5l3.2 3.2L15 6.8"/></svg>':'')+esc(b.lbl)+'</span>';
     });
     h+='</div>';
-    h+='<p class="rappel pl-note">Le plan se recalcule seul : une question non faite à sa date passe au jour suivant et décale tout le reste, jamais plus que prévu par jour. Le dimanche est toujours un jour de repos. Cocher une question la passe en « Rédigé » dans Dossiers, et inversement.</p>';
+    h+='<p class="rappel pl-note">Le plan se recalcule seul : une question non faite à sa date passe au jour suivant et décale tout le reste, jamais plus que prévu par jour. Une date choisie à la main (glisser la question sur un autre jour, ou icône calendrier) reste fixe, dans n\'importe quel ordre et sans limite par jour. Le dimanche est toujours un jour de repos. Cocher une question la passe en « Rédigé » dans Dossiers, et inversement.</p>';
     return h;
   }
 

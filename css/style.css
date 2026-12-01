@@ -1168,3 +1168,16 @@
 .pc-panel select{width:100%;min-height:44px;font:500 15px var(--font-text);color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:var(--radius-control);padding:0 var(--space-12);}
 .pc-panel-n{margin:0;font-size:12px;color:var(--muted);line-height:1.4;}
 .pc-panel-b{display:flex;flex-wrap:wrap;gap:var(--space-16);}
+.pw-hors{--bc:var(--flag);border-color:color-mix(in srgb,var(--flag) 45%,var(--line));}
+.pw-hors-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:var(--space-8);padding:0 var(--space-12) var(--space-12);}
+.pw-hors .pc{flex-direction:row;}
+.pw-hors .pc-box{width:44px;height:auto;justify-content:center;padding:0;}
+.pw-hors .pc-body{padding:var(--space-8) 34px var(--space-8) 0;font-size:13.5px;}
+
+/* ---------- PLAN : glisser-déposer ---------- */
+[data-drag]{cursor:grab;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
+body.dnd-actif,body.dnd-actif *{cursor:grabbing!important;-webkit-user-select:none;user-select:none;}
+.dnd-ghost{position:fixed;left:0;top:0;z-index:300;pointer-events:none;opacity:.92;box-shadow:0 14px 34px rgba(0,0,0,.55);margin:0;}
+.dnd-src{opacity:.3;}
+[data-drop].drop-on{outline:2px dashed var(--signal);outline-offset:-2px;background:color-mix(in srgb,var(--signal) 14%,var(--paper));}
+@media (prefers-reduced-motion:reduce){ .dnd-ghost{box-shadow:none;} }

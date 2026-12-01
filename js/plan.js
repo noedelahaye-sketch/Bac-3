@@ -6,7 +6,6 @@ var PLAN = (function(){
   var CAP_WEEKEND = 2;                /* samedi sans programme (le dimanche reste un repos) */
   var CAP_LIBRE = 3;                  /* jour sans programme en semaine (S5) */
   var CAP_SECOURS = 3;                /* 8 décembre */
-  var CAP_MAX = 3;                    /* jamais plus de 3 questions par jour */
   var OFF = "off";                    /* jour barré : jamais utilisé, même en retard */
 
   /* [lundi … samedi] ; une liste de numéros de question, [] = rien de prévu, OFF = barré.
@@ -76,17 +75,9 @@ var PLAN = (function(){
     });
     /* dates choisies à la main : valides si le jour existe, hors dimanche */
     var parD={}; jours.forEach(function(j){ parD[j.date]=j; });
-    var nbEpingles={};
     ordre.forEach(function(it){
       var d=epingles[it.id];
-      it.epingle=null;
-      if(d && parD[d] && parD[d].dow!==0 && !estFait(it.id)){
-        it.epingle=d; nbEpingles[d]=(nbEpingles[d]||0)+1;
-      }
-    });
-    /* chaque question choisie à la main ajoute une place au jour visé, dans la limite de 3 */
-    Object.keys(nbEpingles).forEach(function(d){
-      parD[d].cap=Math.min(CAP_MAX, parD[d].cap+nbEpingles[d]);
+      it.epingle=(d && parD[d] && parD[d].dow!==0 && !estFait(it.id)) ? d : null;
     });
     var utilisables=[]; /* index des jours qui peuvent recevoir du travail */
     jours.forEach(function(j,idx){ j.idx=idx; if(j.cap>0) utilisables.push(idx); });
@@ -101,8 +92,19 @@ var PLAN = (function(){
       it.fait=!!estFait(it.id);
       it.ref=it.epingle||it.origDate; /* date visée : choisie à la main, sinon celle du plan */
       if(it.fait){ it.date=it.origDate; it.deplace=false; it.jours=0; items.push(it); return; }
-      var depart=it.epingle ? posOrig[parD[it.epingle].idx] : posOrig[it.orig];
-      var s=Math.max(depart, cur, iAuj);
+      /* date choisie à la main : la question sort de la cascade, sans ordre ni limite par jour ;
+         seule une date passée la ramène au premier jour possible à partir d'aujourd'hui */
+      if(it.epingle){
+        var dj=it.epingle;
+        if(dj<aujourdhui){
+          dj=null;
+          for(var m=0;m<jours.length;m++){ if(jours[m].date>=aujourdhui && jours[m].dow!==0){ dj=jours[m].date; break; } }
+        }
+        if(!dj){ it.date=null; it.deplace=true; it.jours=null; horsPlan.push(it); }
+        else { it.date=dj; it.deplace=dj!==it.ref; it.jours=diffDays(it.ref,dj); }
+        items.push(it); return;
+      }
+      var s=Math.max(posOrig[it.orig], cur, iAuj);
       if(s!==cur) used=0;
       while(s<utilisables.length && used>=jours[utilisables[s]].cap){ s++; used=0; }
       cur=s; used++;
@@ -132,22 +134,16 @@ var PLAN = (function(){
              horsPlan:horsPlan, fin:fin, parDate:parDate, semaines:SEMAINES };
   }
 
-  /* Dates qu'on peut donner à la main à une question : pas avant la question
-     d'avant (l'ordre reste le même), pas avant aujourd'hui, pas après le dépôt,
-     pas un dimanche, pas un jour déjà plein. */
+  /* Dates qu'on peut donner à la main à une question : de aujourd'hui au dépôt,
+     sauf le dimanche. Aucun ordre imposé, aucune limite par jour. */
   function options(res, id, aujourdhui){
-    var k=-1; res.items.forEach(function(it,i){ if(it.id===id) k=i; });
-    if(k<0 || res.items[k].fait) return [];
-    var min=aujourdhui;
-    for(var i=k-1;i>=0;i--){
-      if(!res.items[i].fait){ if(res.items[i].date && res.items[i].date>min) min=res.items[i].date; break; }
-    }
+    var it=res.items.filter(function(x){ return x.id===id; })[0];
+    if(!it || it.fait) return [];
     var out=[];
     res.jours.forEach(function(j){
-      if(j.date<min || j.date>DEPOT || j.dow===0) return;
+      if(j.date<aujourdhui || j.date>DEPOT || j.dow===0) return;
       var charge=j.items.filter(function(x){ return x.id!==id; }).length;
-      if(charge>=CAP_MAX) return;
-      out.push({ date:j.date, charge:charge, courant:res.items[k].date===j.date });
+      out.push({ date:j.date, charge:charge, courant:it.date===j.date });
     });
     return out;
   }
